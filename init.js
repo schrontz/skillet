@@ -1,8 +1,9 @@
-// Teil von Skillet - wird als letztes Skript geladen und startet die App
+// Teil von Skillet - wird als letztes Skript geladen. Die App startet erst nach der Anmeldung.
 
   // Nach einem Neuladen ist keine Karte offen - alten Verlaufs-Eintrag dafür neutralisieren
   if (history.state && history.state.skilletKarte) history.replaceState({}, '');
 
+function starteApp() {
   addZutatRow();
   addSchrittRow();
 
@@ -35,3 +36,6 @@
       window.history.replaceState({}, '', window.location.pathname);
     }
   })();
+}
+
+  pruefeAnmeldung();

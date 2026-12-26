@@ -1,4 +1,5 @@
-const GEMINI_API_KEY = Deno.env.get("GEMINI_API_KEY")!;
+// Rezept von einer Webseite lesen: erst strukturierte Daten (ohne KI), sonst Gemini.
+const GEMINI_API_KEY = Deno.env.get("GEMINI_API_KEY");
 
 const corsHeaders = {
   "Access-Control-Allow-Origin": "*",
@@ -144,6 +145,7 @@ function htmlToPlainText(html: string): string {
 }
 
 async function extractWithAI(html: string) {
+  if (!GEMINI_API_KEY) throw new Error("Der Gemini-Schlüssel fehlt noch in Supabase");
   const plainText = htmlToPlainText(html);
   const res = await fetch(
     `https://generativelanguage.googleapis.com/v1beta/models/gemini-3.1-flash-lite:generateContent?key=${GEMINI_API_KEY}`,
@@ -163,15 +165,41 @@ async function extractWithAI(html: string) {
   return JSON.parse(text);
 }
 
+// Nur angemeldete Nest-Konten. Geprüft wird hier und nicht am Eingang (verify_jwt aus),
+// weil dort auch der öffentliche App-Schlüssel durchkäme.
+async function angemeldet(req: Request): Promise<boolean> {
+  const auth = req.headers.get("Authorization") || "";
+  if (!/^Bearer \S+$/.test(auth)) return false;
+  const res = await fetch(`${Deno.env.get("SUPABASE_URL")}/auth/v1/user`, {
+    headers: { Authorization: auth, apikey: Deno.env.get("SUPABASE_ANON_KEY")! },
+  });
+  return res.ok;
+}
+
+// Nur echte Webadressen, nichts Internes
+function erlaubteUrl(text: string): boolean {
+  try {
+    const u = new URL(text);
+    return (u.protocol === "https:" || u.protocol === "http:") && u.hostname.includes(".")
+      && !/^[\d.]+$/.test(u.hostname) && !u.hostname.startsWith("[") && !/\.(local|internal)$/.test(u.hostname);
+  } catch { return false; }
+}
+
 Deno.serve(async (req) => {
   if (req.method === "OPTIONS") {
     return new Response("ok", { headers: corsHeaders });
   }
 
   try {
+    if (!(await angemeldet(req))) {
+      return new Response(JSON.stringify({ error: "Bitte neu anmelden" }), {
+        status: 401,
+        headers: { ...corsHeaders, "Content-Type": "application/json" },
+      });
+    }
     const { url } = await req.json();
-    if (!url) {
-      return new Response(JSON.stringify({ error: "Keine URL übergeben" }), {
+    if (typeof url !== "string" || !erlaubteUrl(url)) {
+      return new Response(JSON.stringify({ error: "Das ist keine gültige Webadresse" }), {
         status: 400,
         headers: { ...corsHeaders, "Content-Type": "application/json" },
       });

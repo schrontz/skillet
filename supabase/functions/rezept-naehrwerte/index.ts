@@ -6,12 +6,12 @@
 //      (Pancetta → Bauchspeck), dann als „ähnlich“ markiert
 //   3. nur wenn auch nichts Ähnliches im BLS steht (Chili, Chorizo): Werte je 100 g schätzen,
 //      in der App als „KI-Schätzung“ gekennzeichnet
-// Alles wird in zutat_wissen gespeichert - bekannte Zutaten brauchen danach keine KI mehr.
+// Alles wird in sk_zutat_wissen gespeichert - bekannte Zutaten brauchen danach keine KI mehr.
 import { type Bls, type Wissen, type Zutat, FESTE_GRAMM, gueltigeWerte, normEinheit, normName, rechneZutat, schluessel, summiere } from './logik.ts';
 
-const GEMINI_API_KEY = Deno.env.get('GEMINI_API_KEY')!;
+const GEMINI_API_KEY = Deno.env.get('GEMINI_API_KEY');
 const SUPABASE_URL = Deno.env.get('SUPABASE_URL')!;
-const SERVICE_KEY = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!;
+const ANON_KEY = Deno.env.get('SUPABASE_ANON_KEY')!;
 const MODELL = 'gemini-3.1-flash-lite';
 
 const corsHeaders = {
@@ -69,6 +69,7 @@ Antworte nur mit JSON: {"werte":[{"i":0,"kcal":0,"eiweiss":0,"kh":0,"fett":0}]}`
 const VORUEBERGEHEND = [429, 500, 503];
 
 async function gemini(system: string, daten: unknown) {
+  if (!GEMINI_API_KEY) throw new Error('Der Gemini-Schlüssel fehlt noch in Supabase');
   let letzterFehler = '';
   for (let versuch = 0; versuch < 4; versuch++) {
     if (versuch > 0) await new Promise(r => setTimeout(r, 1500 * 2 ** (versuch - 1)));
@@ -104,12 +105,14 @@ async function geminiEinmal(system: string, daten: unknown) {
   return { ok: false as const, status, fehler: `${status} ${data.error?.status || ''} ${data.error?.message || 'leere Antwort'}`.slice(0, 300) };
 }
 
-async function rest(pfad: string, init: RequestInit = {}) {
+// Datenbank mit den Rechten der angemeldeten Person (RLS): Rezepte und Zutatenwissen nur die eigenen
+type Rest = (pfad: string, init?: RequestInit) => Promise<any>;
+const restMit = (auth: string): Rest => async (pfad, init = {}) => {
   const res = await fetch(`${SUPABASE_URL}/rest/v1/${pfad}`, {
     ...init,
     headers: {
-      apikey: SERVICE_KEY,
-      Authorization: `Bearer ${SERVICE_KEY}`,
+      apikey: ANON_KEY,
+      Authorization: auth,
       'Content-Type': 'application/json',
       ...(init.headers || {}),
     },
@@ -117,13 +120,24 @@ async function rest(pfad: string, init: RequestInit = {}) {
   if (!res.ok) throw new Error(`Datenbank (${pfad.split('?')[0]}): ${res.status} ${await res.text()}`);
   const text = await res.text();
   return text ? JSON.parse(text) : null;
+};
+
+// Nur angemeldete Nest-Konten. Geprüft wird hier und nicht am Eingang (verify_jwt aus),
+// weil dort auch der öffentliche App-Schlüssel durchkäme.
+async function angemeldet(req: Request): Promise<boolean> {
+  const auth = req.headers.get('Authorization') || '';
+  if (!/^Bearer \S+$/.test(auth)) return false;
+  const res = await fetch(`${Deno.env.get('SUPABASE_URL')}/auth/v1/user`, {
+    headers: { Authorization: auth, apikey: Deno.env.get('SUPABASE_ANON_KEY')! },
+  });
+  return res.ok;
 }
 
 const inListe = (werte: string[]) =>
   encodeURIComponent('(' + werte.map(w => '"' + w.replace(/\\/g, '\\\\').replace(/"/g, '\\"') + '"').join(',') + ')');
 
 // Unbekannte Zutaten mit Gemini und der BLS-Suche einordnen
-async function lerneZutaten(neue: Zutat[]): Promise<Wissen[]> {
+async function lerneZutaten(neue: Zutat[], rest: Rest): Promise<Wissen[]> {
   const a = await gemini(SUCH_PROMPT, neue.map((z, i) => ({ i, menge: z.menge, einheit: z.einheit, name: z.name })));
   const vorbereitet = new Map<number, any>((a.zutaten || []).map((x: any) => [x.i, x]));
 
@@ -137,7 +151,7 @@ async function lerneZutaten(neue: Zutat[]): Promise<Wissen[]> {
     const begriffe = [...(v.suchbegriffe || []).slice(0, 3), neue[i].name];
     for (const begriff of begriffe) {
       if (!begriff) continue;
-      const treffer = await rest('rpc/bls_kandidaten', { method: 'POST', body: JSON.stringify({ suche: begriff, anzahl: 6 }) });
+      const treffer = await rest('rpc/sk_bls_kandidaten', { method: 'POST', body: JSON.stringify({ suche: begriff, anzahl: 6 }) });
       for (const t of treffer) if (!gesehen.has(t.code)) gesehen.set(t.code, { code: t.code, name: t.name });
     }
     kandidaten.set(i, [...gesehen.values()]);
@@ -186,7 +200,7 @@ async function lerneZutaten(neue: Zutat[]): Promise<Wissen[]> {
   });
 }
 
-export async function berechne(zutatenRoh: Zutat[]) {
+export async function berechne(zutatenRoh: Zutat[], rest: Rest) {
   const zutaten = zutatenRoh.filter(z => z && z.name && z.name.trim())
     .map(z => ({ menge: typeof z.menge === 'number' && isFinite(z.menge) ? z.menge : null, einheit: z.einheit || null, name: z.name.trim() }));
 
@@ -194,7 +208,7 @@ export async function berechne(zutatenRoh: Zutat[]) {
   const namen = [...new Set(zutaten.map(z => normName(z.name)))];
   const bekannt = new Map<string, Wissen>();
   if (namen.length) {
-    const rows: Wissen[] = await rest(`zutat_wissen?select=*&name_norm=in.${inListe(namen)}`);
+    const rows: Wissen[] = await rest(`sk_zutat_wissen?select=*&name_norm=in.${inListe(namen)}`);
     for (const w of rows) bekannt.set(w.name_norm + '|' + w.einheit_norm, w);
   }
 
@@ -209,9 +223,9 @@ export async function berechne(zutatenRoh: Zutat[]) {
   }
   let gelernt = 0;
   if (neueMap.size > 0) {
-    const neu = await lerneZutaten([...neueMap.values()]);
+    const neu = await lerneZutaten([...neueMap.values()], rest);
     for (const w of neu) bekannt.set(w.name_norm + '|' + w.einheit_norm, w);
-    await rest('zutat_wissen?on_conflict=name_norm,einheit_norm', {
+    await rest('sk_zutat_wissen?on_conflict=user_id,name_norm,einheit_norm', {
       method: 'POST',
       headers: { Prefer: 'resolution=merge-duplicates,return=minimal' },
       body: JSON.stringify(neu.map(w => ({ ...w, aktualisiert_am: new Date().toISOString() }))),
@@ -223,7 +237,7 @@ export async function berechne(zutatenRoh: Zutat[]) {
   const codes = [...new Set([...bekannt.values()].map(w => w.bls_code).filter(Boolean) as string[])];
   const bls = new Map<string, Bls>();
   if (codes.length) {
-    const rows: Bls[] = await rest(`bls_lebensmittel?select=code,name,kcal,eiweiss,kh,fett&code=in.${inListe(codes)}`);
+    const rows: Bls[] = await rest(`sk_bls?select=code,name,kcal,eiweiss,kh,fett&code=in.${inListe(codes)}`);
     for (const b of rows) bls.set(b.code, b);
   }
   const zeilen = zutaten.map(z => {
@@ -236,14 +250,18 @@ export async function berechne(zutatenRoh: Zutat[]) {
 Deno.serve(async (req) => {
   if (req.method === 'OPTIONS') return new Response('ok', { headers: corsHeaders });
   try {
+    if (!(await angemeldet(req))) {
+      return new Response(JSON.stringify({ error: 'Bitte neu anmelden' }), { status: 401, headers: { ...corsHeaders, 'Content-Type': 'application/json' } });
+    }
+    const rest = restMit(req.headers.get('Authorization')!);
     const { recipe_id, zutaten, stand } = await req.json();
     if (!Array.isArray(zutaten) || zutaten.length === 0) {
       return new Response(JSON.stringify({ error: 'Keine Zutaten übergeben' }), { status: 400, headers: { ...corsHeaders, 'Content-Type': 'application/json' } });
     }
-    const { zeilen, summe, gelernt } = await berechne(zutaten.slice(0, 60));
+    const { zeilen, summe, gelernt } = await berechne(zutaten.slice(0, 60), rest);
     const naehrwerte = { version: 3, stand: stand || null, berechnet_am: new Date().toISOString(), quelle: 'BLS 4.0', summe, zutaten: zeilen };
     if (recipe_id) {
-      await rest(`recipes?id=eq.${encodeURIComponent(recipe_id)}`, { method: 'PATCH', headers: { Prefer: 'return=minimal' }, body: JSON.stringify({ naehrwerte }) });
+      await rest(`sk_recipes?id=eq.${encodeURIComponent(recipe_id)}`, { method: 'PATCH', headers: { Prefer: 'return=minimal' }, body: JSON.stringify({ naehrwerte }) });
     }
     return new Response(JSON.stringify({ ...naehrwerte, gelernt }), { headers: { ...corsHeaders, 'Content-Type': 'application/json' } });
   } catch (err) {

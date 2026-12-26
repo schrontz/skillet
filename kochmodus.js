@@ -77,9 +77,8 @@ function clearKochmodusSession() {
 }
 
 async function ladeKochRezept(id) {
-  const res = await fetch(
-    `${SUPABASE_URL}/rest/v1/recipes?select=id,titel,zutaten_strukturiert,anleitung,anleitung_schritte&id=eq.${id}`,
-    { headers: { apikey: ANON_KEY, Authorization: `Bearer ${ANON_KEY}` } }
+  const res = await skFetch(
+    `/rest/v1/sk_recipes?select=id,titel,zutaten_strukturiert,anleitung,anleitung_schritte&id=eq.${id}`
   );
   const [r] = await res.json();
   return r || null;

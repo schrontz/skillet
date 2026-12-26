@@ -153,9 +153,9 @@
   // ---- Ganzes Rezept diktieren oder einfügen: Gemini sortiert in Titel, Zutaten, Schritte ----
   // Wird auch beim freien Kochen genutzt (kochmodus.js), dort mit den gesammelten Notizen.
   async function rezeptTextAuswerten(text) {
-    const res = await fetch(`${SUPABASE_URL}/functions/v1/extract-recipe-from-text`, {
+    const res = await skFetch(`/functions/v1/rezept-text`, {
       method: 'POST',
-      headers: { Authorization: `Bearer ${ANON_KEY}`, 'Content-Type': 'application/json' },
+      headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ text })
     });
     const data = await res.json();
@@ -205,10 +205,9 @@
     statusLine.textContent = "Importiere...";
 
     try {
-      const res = await fetch(`${SUPABASE_URL}/functions/v1/import-recipe`, {
+      const res = await skFetch(`/functions/v1/rezept-import`, {
         method: "POST",
         headers: {
-          Authorization: `Bearer ${ANON_KEY}`,
           "Content-Type": "application/json"
         },
         body: JSON.stringify({ url })
@@ -331,11 +330,9 @@
     const statusLine = document.getElementById('recipe-status-line');
     const manuellePortionen = document.getElementById('recipe-portionen-input').value;
 
-    const res = await fetch(`${SUPABASE_URL}/rest/v1/recipes?id=eq.${id}`, {
+    const res = await skFetch(`/rest/v1/sk_recipes?id=eq.${id}`, {
       method: "PATCH",
       headers: {
-        apikey: ANON_KEY,
-        Authorization: `Bearer ${ANON_KEY}`,
         "Content-Type": "application/json",
         Prefer: "return=representation"
       },
@@ -374,11 +371,9 @@
   // ---- Hilfsfunktion: Insert-Request für ein Rezept ----
   function insertRecipe(titel, zutaten, anleitung, kopieVonId, zutatenListe, schritteListe) {
     const manuellePortionen = document.getElementById('recipe-portionen-input').value;
-    return fetch(`${SUPABASE_URL}/rest/v1/recipes`, {
+    return skFetch(`/rest/v1/sk_recipes`, {
       method: "POST",
       headers: {
-        apikey: ANON_KEY,
-        Authorization: `Bearer ${ANON_KEY}`,
         "Content-Type": "application/json",
         Prefer: "return=representation"
       },
@@ -404,10 +399,9 @@
     const tagebuchLaden = ladeTagebuch(true); // parallel: wann zuletzt gekocht, 👍
 
     const spalten = 'id,titel,zutaten,anleitung,anleitung_schritte,quelle_url,kopie_von,basis_portionen,zutaten_strukturiert,erstellt_am';
-    const kopf = { headers: { apikey: ANON_KEY, Authorization: `Bearer ${ANON_KEY}` } };
-    let res = await fetch(`${SUPABASE_URL}/rest/v1/recipes?select=${spalten},naehrwerte&order=erstellt_am.desc`, kopf);
-    // Gibt es die Spalte "naehrwerte" (noch) nicht, die Liste trotzdem laden - nur eben ohne Nährwerte
-    if (!res.ok) res = await fetch(`${SUPABASE_URL}/rest/v1/recipes?select=${spalten}&order=erstellt_am.desc`, kopf);
+    const res = await skFetch(`/rest/v1/sk_recipes?select=${spalten},naehrwerte&order=erstellt_am.desc`);
+    if (!res.ok) listEl.innerHTML = `<div class="muted">Laden ging nicht. Versuch es gleich nochmal.</div>`;
+    if (!res.ok) throw new Error('Rezepte laden ging nicht (' + res.status + ')');
     const data = await res.json();
     allRecipesCache = data;
     await tagebuchLaden;
@@ -707,9 +701,9 @@
     const hinweis = () => document.getElementById(`zutat-hinweis-${id}`);
     if (hinweis()) hinweis().textContent = 'Speichere …';
     try {
-      const res = await fetch(`${SUPABASE_URL}/rest/v1/recipes?id=eq.${id}`, {
+      const res = await skFetch(`/rest/v1/sk_recipes?id=eq.${id}`, {
         method: 'PATCH',
-        headers: { apikey: ANON_KEY, Authorization: `Bearer ${ANON_KEY}`, 'Content-Type': 'application/json', Prefer: 'return=minimal' },
+        headers: { 'Content-Type': 'application/json', Prefer: 'return=minimal' },
         body: JSON.stringify({ zutaten_strukturiert: r.zutaten_strukturiert, zutaten: zutatenText })
       });
       if (!res.ok) throw new Error(res.status);
@@ -914,9 +908,8 @@
   async function deleteRecipe(id) {
     if (!confirm('Dieses Rezept wirklich löschen? Zugehörige Techniken/dein Fortschritt bleiben erhalten.')) return;
 
-    await fetch(`${SUPABASE_URL}/rest/v1/recipes?id=eq.${id}`, {
-      method: "DELETE",
-      headers: { apikey: ANON_KEY, Authorization: `Bearer ${ANON_KEY}` }
+    await skFetch(`/rest/v1/sk_recipes?id=eq.${id}`, {
+      method: "DELETE"
     });
     rezeptKarteZu();
     loadRecipes();

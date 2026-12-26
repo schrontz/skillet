@@ -1,13 +1,12 @@
 // Teil von Skillet - Kochtagebuch: wann was gekocht wurde, wie es war, was nächstes Mal anders soll.
 // Daraus: "3× gekocht · vor 9 Tagen · 👍" im Kochbuch, der Zettel beim nächsten Kochen und die Vorschläge.
 
-const TAGEBUCH_KOPF = { apikey: ANON_KEY, Authorization: `Bearer ${ANON_KEY}` };
 let tagebuchCache = null; // neueste zuerst
 
 async function ladeTagebuch(neu = false) {
   if (tagebuchCache && !neu) return tagebuchCache;
   try {
-    const res = await fetch(`${SUPABASE_URL}/rest/v1/kochtagebuch?select=id,recipe_id,titel,frei,gekocht_am,bewertung,notiz&order=gekocht_am.desc&limit=1000`, { headers: TAGEBUCH_KOPF });
+    const res = await skFetch(`/rest/v1/sk_kochtagebuch?select=id,recipe_id,titel,frei,gekocht_am,bewertung,notiz&order=gekocht_am.desc&limit=1000`);
     if (!res.ok) throw new Error(res.status);
     tagebuchCache = await res.json();
   } catch (e) {
@@ -17,9 +16,9 @@ async function ladeTagebuch(neu = false) {
 }
 
 async function tagebuchEintragen(eintrag) {
-  const res = await fetch(`${SUPABASE_URL}/rest/v1/kochtagebuch`, {
+  const res = await skFetch(`/rest/v1/sk_kochtagebuch`, {
     method: 'POST',
-    headers: { ...TAGEBUCH_KOPF, 'Content-Type': 'application/json', Prefer: 'return=representation' },
+    headers: { 'Content-Type': 'application/json', Prefer: 'return=representation' },
     body: JSON.stringify(eintrag)
   });
   if (!res.ok) throw new Error('Speichern ging nicht (' + res.status + ')');
@@ -31,9 +30,9 @@ async function tagebuchEintragen(eintrag) {
 // Frei gekocht und danach als Rezept gespeichert: Eintrag mit dem neuen Rezept verbinden
 async function tagebuchMitRezeptVerbinden(eintragId, rezept) {
   try {
-    await fetch(`${SUPABASE_URL}/rest/v1/kochtagebuch?id=eq.${eintragId}`, {
+    await skFetch(`/rest/v1/sk_kochtagebuch?id=eq.${eintragId}`, {
       method: 'PATCH',
-      headers: { ...TAGEBUCH_KOPF, 'Content-Type': 'application/json', Prefer: 'return=minimal' },
+      headers: { 'Content-Type': 'application/json', Prefer: 'return=minimal' },
       body: JSON.stringify({ recipe_id: rezept.id, titel: rezept.titel })
     });
     const e = tagebuchCache && tagebuchCache.find(x => x.id === eintragId);
@@ -43,9 +42,9 @@ async function tagebuchMitRezeptVerbinden(eintragId, rezept) {
 
 // Eintrag ändern (Bewertung, Notiz, Datum) - im Cache gleich mit
 async function tagebuchAktualisieren(id, aenderung) {
-  const res = await fetch(`${SUPABASE_URL}/rest/v1/kochtagebuch?id=eq.${id}`, {
+  const res = await skFetch(`/rest/v1/sk_kochtagebuch?id=eq.${id}`, {
     method: 'PATCH',
-    headers: { ...TAGEBUCH_KOPF, 'Content-Type': 'application/json', Prefer: 'return=minimal' },
+    headers: { 'Content-Type': 'application/json', Prefer: 'return=minimal' },
     body: JSON.stringify(aenderung)
   });
   if (!res.ok) throw new Error('Speichern ging nicht (' + res.status + ')');
@@ -55,9 +54,9 @@ async function tagebuchAktualisieren(id, aenderung) {
 }
 
 async function tagebuchLoeschen(id) {
-  const res = await fetch(`${SUPABASE_URL}/rest/v1/kochtagebuch?id=eq.${id}`, {
+  const res = await skFetch(`/rest/v1/sk_kochtagebuch?id=eq.${id}`, {
     method: 'DELETE',
-    headers: { ...TAGEBUCH_KOPF, Prefer: 'return=minimal' }
+    headers: { Prefer: 'return=minimal' }
   });
   if (!res.ok) throw new Error('Löschen ging nicht (' + res.status + ')');
   if (tagebuchCache) tagebuchCache = tagebuchCache.filter(x => x.id !== id);

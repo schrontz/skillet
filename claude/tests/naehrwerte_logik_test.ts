@@ -1,4 +1,4 @@
-import { normEinheit, normName, rechneZutat, summiere, schluessel, gueltigeWerte } from '../../supabase/functions/naehrwerte/logik.ts';
+import { normEinheit, normName, rechneZutat, summiere, schluessel, gueltigeWerte } from '../../supabase/functions/rezept-naehrwerte/logik.ts';
 let ok = 0, fail = 0; const check = (c: boolean, m: string) => { c ? ok++ : fail++; console.log((c ? 'OK   ' : 'FAIL ') + m); };
 check(normEinheit('Stück') === '' && normEinheit('EL.') === 'el' && normEinheit('Gramm') === 'g' && normEinheit(null) === '' && normEinheit('Dosen') === 'dose', 'Einheiten normalisiert');
 check(normName('  Gehackte   Tomaten ') === 'gehackte tomaten', 'Namen normalisiert');

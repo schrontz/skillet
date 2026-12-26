@@ -1,7 +1,9 @@
-// Teil von Skillet - Konfiguration und Navigation. Module: shared, recipes, einkauf, naehrwerte, kochmodus, start, init
+// Teil von Skillet - Konfiguration und Navigation. Module: shared, anmeldung, recipes, einkauf, naehrwerte, kochmodus, start, init
 
-  const SUPABASE_URL = "https://isqbuagacqnmeephathu.supabase.co";
-  const ANON_KEY = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImlzcWJ1YWdhY3FubWVlcGhhdGh1Iiwicm9sZSI6ImFub24iLCJpYXQiOjE3ODU0NjU4MTcsImV4cCI6MjEwMTA0MTgxN30.pcRqIk3DMfhCsOgrln56qAnyNJBlJIG0shmy69TlREA";
+  // Skillet wohnt seit 26.12.2026 zur Untermiete in der Nest-Datenbank (Tabellen sk_…).
+  // Der Schlüssel ist öffentlich; was jemand sehen darf, regelt die Anmeldung (supabase/skillet.sql).
+  const SUPABASE_URL = "https://qanbxxbbngctucjbzfeb.supabase.co";
+  const SUPABASE_KEY = "sb_publishable_mQWyeC7aCRJn29MuHTGG1Q_9ArG0_1J";
   // =====================================================
 
   // ---- Navigation wie in Nest: Startbildschirm, darunter nur noch der Bereich Rezepte ----

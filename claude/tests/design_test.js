@@ -1,6 +1,15 @@
 const { chromium } = require(require('fs').existsSync('/home/claude/.npm-global/lib/node_modules/playwright') ? '/home/claude/.npm-global/lib/node_modules/playwright' : 'playwright');
 const DIR = process.argv[2] || '/tmp/sk';
 const OUT = process.argv[3] || '/tmp/test';
+// Über einen kleinen Webserver statt file://, sonst verliert neueres Chromium beim Neuladen den localStorage
+const server = require('http').createServer((req, res) => {
+  const datei = require('path').join(DIR, decodeURIComponent(req.url.split('?')[0]));
+  require('fs').readFile(datei, (e, inhalt) => {
+    const typ = { '.html': 'text/html', '.js': 'text/javascript', '.json': 'application/json', '.png': 'image/png', '.svg': 'image/svg+xml' }[require('path').extname(datei)];
+    res.writeHead(e ? 404 : 200, { 'Content-Type': typ || 'text/plain' }); res.end(e ? '' : inhalt);
+  });
+}).listen(0, '127.0.0.1');
+let BASIS;
 let ok = 0, fail = 0;
 const check = (cond, msg) => { if (cond) { ok++; console.log('OK   ' + msg); } else { fail++; console.log('FAIL ' + msg); } };
 
@@ -12,6 +21,16 @@ const recipes = [
  {id:'r2',titel:'Jans Gulasch',zutaten:'',anleitung:'Alles in einen Topf',anleitung_schritte:null,quelle_url:null,kopie_von:'r1',basis_portionen:null,zutaten_strukturiert:null,erstellt_am:'2026-09-02'},
  {id:'r3',titel:'Pfifferling-Sauce mit sehr langem Titel zum Testen der Umbrüche',zutaten:'',anleitung:'',anleitung_schritte:null,quelle_url:null,kopie_von:null,basis_portionen:4,zutaten_strukturiert:null,erstellt_am:'2026-08-01'}];
 
+// Nachgestellter Supabase-Client, nur Anmeldung. window.__angemeldet=false (addInitScript) startet abgemeldet.
+const ANMELDUNG_STUB = `window.supabase = { createClient: () => {
+  let hoerer = () => {}; let sitzung = window.__angemeldet === false ? null : { access_token: 'token-jan' };
+  return { auth: {
+    getSession: async () => window.__offline ? { data: { session: null }, error: { message: 'offline' } } : { data: { session: sitzung }, error: null },
+    onAuthStateChange: f => { hoerer = f; },
+    signInWithPassword: async ({ email, password }) => { if (password !== 'richtig') return { error: { code: 'invalid_credentials', message: 'Invalid login credentials' } }; sitzung = { access_token: 'token-jan' }; return { error: null }; },
+    signOut: async () => { sitzung = null; hoerer('SIGNED_OUT'); return {}; }
+  } };
+} };`;
 async function neueSeite(browser, width, storage) {
   const page = await browser.newPage({ viewport: { width, height: 700 }, deviceScaleFactor: 2 });
   page.fehler = [];
@@ -19,16 +38,18 @@ async function neueSeite(browser, width, storage) {
   page.on('pageerror', e => page.fehler.push(e.message));
   page.on('console', m => { if (m.type() === 'error' && !/ERR_NAME|Failed to load resource/.test(m.text())) page.fehler.push(m.text()); });
   if (storage) await page.addInitScript(s => { for (const [k, v] of Object.entries(s)) localStorage.setItem(k, v); }, storage);
+  await page.route('**/cdn.jsdelivr.net/**', r => r.fulfill({ status: 200, contentType: 'application/javascript', body: ANMELDUNG_STUB }));
   await page.route('**/*supabase.co/**', route => {
     const req = route.request(); const u = req.url(); const m = req.method();
+    (page.kopf = page.kopf || []).push(req.headers());
     page.calls.push(m + ' ' + u.replace(/^.*supabase\.co/, ''));
     let body = [];
-    if (u.includes('/functions/v1/import-recipe')) body = {source:'structured',titel:'Importiertes Rezept',zutaten:'2 Eier',zutatenStrukturiert:[{menge:2,einheit:null,name:'Eier'}],anleitung:'1. Braten',basisPortionen:2};
-    else if (u.includes('/functions/v1/extract-recipe-from-text')) {
+    if (u.includes('/functions/v1/rezept-import')) body = {source:'structured',titel:'Importiertes Rezept',zutaten:'2 Eier',zutatenStrukturiert:[{menge:2,einheit:null,name:'Eier'}],anleitung:'1. Braten',basisPortionen:2};
+    else if (u.includes('/functions/v1/rezept-text')) {
       page.extraktTexte = (page.extraktTexte || []).concat([JSON.parse(req.postData() || '{}').text]);
       body = page.extraktFehler ? { error: 'Gemini antwortet nicht' } : {titel:'Diktiertes Rezept',zutatenStrukturiert:[{menge:2,einheit:null,name:'Zwiebeln'}],anleitungSchritte:['Zwiebeln schneiden','Anschwitzen'],basisPortionen:null};
     }
-    else if (u.includes('/functions/v1/naehrwerte')) {
+    else if (u.includes('/functions/v1/rezept-naehrwerte')) {
       const anfrage = JSON.parse(req.postData() || '{}');
       page.nwAnfragen = (page.nwAnfragen || []).concat([anfrage]);
       body = page.nwFehler ? { error: 'Error: Gemini: 503 UNAVAILABLE The model is overloaded. Please try again later.' } : {
@@ -46,7 +67,7 @@ async function neueSeite(browser, width, storage) {
         ]
       };
     }
-    else if (u.includes('/kochtagebuch')) {
+    else if (u.includes('/sk_kochtagebuch')) {
       page.tagebuch = page.tagebuch || [];
       if (m === 'GET') body = [...page.tagebuch].sort((a, b) => (a.gekocht_am < b.gekocht_am ? 1 : -1));
       else if (m === 'POST') {
@@ -67,7 +88,7 @@ async function neueSeite(browser, width, storage) {
     else if (u.includes('technique_progress')) body = [{level:1},{level:0}];
     else if (u.includes('/reflections')) body = u.includes('limit=1') && u.includes('recipe_id') ? [{id:'x'}] : [{id:'f1',erstellt_am:'2026-09-28T10:00:00Z',ergebnis:'sauber_bestaetigt',finaler_output:{kriterien_bewertung:[]},techniques:{name:'Deglasieren'},recipes:{titel:'Gulasch'}}];
     else if (u.includes('/techniques')) body = techniques;
-    else if (u.includes('/recipes')) {
+    else if (u.includes('/sk_recipes')) {
       if (m === 'PATCH' && u.includes('id=eq.')) { const id = u.match(/id=eq\.([^&]+)/)[1]; body = [{...recipes.find(r => r.id === id), ...JSON.parse(req.postData() || '{}'), id}]; }
       else if (m === 'POST' || m === 'PATCH') body = [{id:'neu1', ...JSON.parse(req.postData() || '{}')}];
       else if (u.includes('id=eq.')) body = recipes.filter(r => u.includes('id=eq.' + r.id));
@@ -94,11 +115,13 @@ const ueberKartenrand = (page, sel) => page.evaluate(sel => {
 }, sel);
 
 (async () => {
-  const browser = await chromium.launch();
+  if (!server.listening) await new Promise(r => server.once('listening', r));
+  BASIS = 'http://127.0.0.1:' + server.address().port;
+  const browser = await chromium.launch(process.env.CHROMIUM ? { executablePath: process.env.CHROMIUM } : {});
 
   // ---- 1. Erster Start (leerer Speicher), 320 px ----
   let p = await neueSeite(browser, 320);
-  await p.goto('file://' + DIR + '/index.html'); await p.waitForTimeout(600);
+  await p.goto(BASIS + '/index.html'); await p.waitForTimeout(600);
   check(await sichtbar(p, '#start-view'), 'Erster Start zeigt den Startbildschirm');
   check(!(await sichtbar(p, '#bereich-kopf')), 'Kein Bereichskopf auf dem Start');
   check((await p.textContent('.start-frage')) === 'Was kochst du heute?', 'Start fragt "Was kochst du heute?"');
@@ -147,7 +170,7 @@ const ueberKartenrand = (page, sel) => page.evaluate(sel => {
   check(rand1.length === 0, 'Menge, Einheit und ✓ bleiben in der Karte ' + JSON.stringify(rand1));
   await p.screenshot({ path: OUT + '/n3c_einheit.png' });
   await p.fill('#zutaten-liste-r1 .me-menge', '400'); await p.press('#zutaten-liste-r1 .me-menge', 'Enter'); await p.waitForTimeout(150);
-  check(!p.calls.some(c => c.startsWith('PATCH /rest/v1/recipes')), 'Nur die Menge geändert: nichts gespeichert (nur umgerechnet)');
+  check(!p.calls.some(c => c.startsWith('PATCH /rest/v1/sk_recipes')), 'Nur die Menge geändert: nichts gespeichert (nur umgerechnet)');
   check((await p.textContent('#zutaten-liste-r1 .menge-knopf >> nth=1')).trim() === '1,2', 'Nur 400 g Fleisch: Zwiebeln 1,2');
   check((await p.textContent('#portionen-anzeige-r1')) === '2,4', 'Portionen folgen: 2,4');
   await p.click('#zutaten-liste-r1 .menge-knopf >> nth=1'); await p.waitForTimeout(100);
@@ -201,7 +224,7 @@ const ueberKartenrand = (page, sel) => page.evaluate(sel => {
   check(zeile.x + zeile.width <= karte.x + karte.width + 0.5, 'Zutatenzeile bleibt innerhalb der Karte');
   await p.screenshot({ path: OUT + '/n4_formular.png' });
   await p.click('#recipe-submit-btn'); await p.waitForTimeout(600);
-  check(p.calls.some(c => c.startsWith('PATCH /rest/v1/recipes?id=eq.r1')), 'Speichern schickt PATCH ans Original');
+  check(p.calls.some(c => c.startsWith('PATCH /rest/v1/sk_recipes?id=eq.r1')), 'Speichern schickt PATCH ans Original');
   check(!(await sichtbar(p, '#rezept-ueberlagerung')), 'Karte schließt nach dem Speichern');
   check(await p.evaluate(() => !(history.state && history.state.skilletKarte)), 'Nach dem Speichern kein Karten-Eintrag mehr im Verlauf');
 
@@ -210,7 +233,7 @@ const ueberKartenrand = (page, sel) => page.evaluate(sel => {
   await p.click('.rezept-karte >> nth=2'); await p.waitForTimeout(300);
   await p.click('#recipe-detail-r3 .ikon-knopf[data-panel="mehr"]'); await p.waitForTimeout(150);
   await p.click('#mehr-r3 >> text=Rezept löschen'); await p.waitForTimeout(500);
-  check(p.calls.some(c => c.startsWith('DELETE /rest/v1/recipes?id=eq.r3')) && !(await sichtbar(p, '#rezept-ueberlagerung')), 'Löschen über ⋯ löscht und schließt die Karte');
+  check(p.calls.some(c => c.startsWith('DELETE /rest/v1/sk_recipes?id=eq.r3')) && !(await sichtbar(p, '#rezept-ueberlagerung')), 'Löschen über ⋯ löscht und schließt die Karte');
 
   // ---- 4c. Nach dem Speichern rechnet Skillet die Nährwerte im Hintergrund ----
   check((p.nwAnfragen || []).some(a => a.recipe_id === 'r1' && a.zutaten.length === 4 && /^v2-/.test(a.stand)), 'Nach dem Speichern: Nährwerte im Hintergrund angefragt (mit Zutaten und Stand)');
@@ -277,7 +300,7 @@ const ueberKartenrand = (page, sel) => page.evaluate(sel => {
   check(await p.inputValue('#recipe-titel-input') === 'Diktiertes Rezept' && !(await sichtbar(p, '#rezept-import-block')), 'Formular ausgefüllt, ohne Import-Feld');
   check(await p.evaluate(() => ladeFreiNotizen().length) === 2, 'Notizen bleiben, bis das Rezept gespeichert ist');
   await p.click('#recipe-submit-btn'); await p.waitForTimeout(700);
-  check(p.calls.some(c => c.startsWith('POST /rest/v1/recipes')) && await p.evaluate(() => ladeFreiNotizen().length) === 0, 'Nach dem Speichern: Rezept angelegt, Notizen geleert');
+  check(p.calls.some(c => c.startsWith('POST /rest/v1/sk_recipes')) && await p.evaluate(() => ladeFreiNotizen().length) === 0, 'Nach dem Speichern: Rezept angelegt, Notizen geleert');
   check((p.tagebuchPatches || []).some(x => x.id === p.tagebuchPosts[0].id && x.recipe_id === 'neu1' && x.titel === 'Diktiertes Rezept'), 'Tagebuch-Eintrag wird mit dem neuen Rezept verbunden');
   check(!p.calls.some(c => c.includes('detect-techniques')), 'Keine Technik-Erkennung mehr nach dem Speichern');
   check((await p.textContent('#detect-card')).includes('gespeichert'), 'Hinweis "gespeichert" über der Liste');
@@ -286,7 +309,7 @@ const ueberKartenrand = (page, sel) => page.evaluate(sel => {
 
   // ---- 7a. Frei kochen, aber kein Rezept daraus ----
   p = await neueSeite(browser, 320, { skillet_freestyle_schnipsel: JSON.stringify([{ text: 'Reste-Pfanne mit Ei', zeit: tageZurueck(0) }]) });
-  await p.goto('file://' + DIR + '/index.html'); await p.waitForTimeout(500);
+  await p.goto(BASIS + '/index.html'); await p.waitForTimeout(500);
   await p.click('#kachel-kochen'); await p.waitForTimeout(300);
   await p.click('#koch-frei-knopf'); await p.waitForTimeout(400);
   await p.click('#koch-fertig'); await p.waitForTimeout(200);
@@ -303,7 +326,7 @@ const ueberKartenrand = (page, sel) => page.evaluate(sel => {
 
   // ---- 7b. Ganzes Rezept diktieren im Formular ----
   p = await neueSeite(browser, 320, { skillet_active_section: 'recipes' });
-  await p.goto('file://' + DIR + '/index.html'); await p.waitForTimeout(500);
+  await p.goto(BASIS + '/index.html'); await p.waitForTimeout(500);
   await p.click('#rezept-add-toggle'); await p.waitForTimeout(300);
   check(await sichtbar(p, '#rezept-diktat-input') && await p.evaluate(() => document.getElementById('rezept-diktat-input').tagName) === 'TEXTAREA', '"Neues Rezept": Feld zum Diktieren des ganzen Rezepts');
   await p.fill('#rezept-diktat-input', 'Zwiebeln schneiden, anschwitzen, fertig. Zwei Zwiebeln.');
@@ -316,7 +339,7 @@ const ueberKartenrand = (page, sel) => page.evaluate(sel => {
 
   // ---- 7c. Alter Stand im Speicher: Notizen aus Freestyle, letzter Bereich "Reflektieren" ----
   p = await neueSeite(browser, 320, { skillet_active_section: 'reflect', skillet_freestyle_schnipsel: JSON.stringify([{ text: 'Alte Notiz', zeit: '2026-10-01T18:00:00Z' }]) });
-  await p.goto('file://' + DIR + '/index.html'); await p.waitForTimeout(500);
+  await p.goto(BASIS + '/index.html'); await p.waitForTimeout(500);
   check(await sichtbar(p, '#start-view'), 'Gespeicherter Bereich "Reflektieren" gibt es nicht mehr: Start');
   check((await p.textContent('#kachel-zahl-kochen')) === '1' && (await p.textContent('#kachel-info-kochen')).includes('1 Notiz offen'), 'Alte Freestyle-Notizen tauchen als offene Notiz bei Kochen auf');
   await p.click('#kachel-kochen'); await p.waitForTimeout(300);
@@ -326,14 +349,14 @@ const ueberKartenrand = (page, sel) => page.evaluate(sel => {
 
   // ---- 8. Neuladen merkt sich den Bereich ----
   p = await neueSeite(browser, 320, { skillet_active_section: 'recipes' });
-  await p.goto('file://' + DIR + '/index.html'); await p.waitForTimeout(500);
+  await p.goto(BASIS + '/index.html'); await p.waitForTimeout(500);
   check((await p.textContent('#bereich-titel')) === 'Rezepte' && !(await sichtbar(p, '#start-view')), 'Nach Neuladen: wieder in Rezepte');
   check(await p.locator('.rezept-karte').count() === 3, 'Nach Neuladen: Liste geladen');
   await p.close();
 
   // ---- 9. Teilen aus dem Browser (Share Target) ----
   p = await neueSeite(browser, 320);
-  await p.goto('file://' + DIR + '/index.html?shared_text=' + encodeURIComponent('Schau mal https://example.com/rezept')); await p.waitForTimeout(900);
+  await p.goto(BASIS + '/index.html?shared_text=' + encodeURIComponent('Schau mal https://example.com/rezept')); await p.waitForTimeout(900);
   check(await sichtbar(p, '#rezept-add-form') && await sichtbar(p, '#rezept-ueberlagerung'), 'Geteilter Link öffnet die Formular-Karte');
   check(await p.inputValue('#recipe-titel-input') === 'Importiertes Rezept', 'Geteilter Link wird importiert');
   check(p.fehler.length === 0, 'Share: keine JavaScript-Fehler (' + p.fehler.join(' | ') + ')');
@@ -342,7 +365,7 @@ const ueberKartenrand = (page, sel) => page.evaluate(sel => {
   // ---- 10. Kochen aus dem Rezept: Zettel, "Was war anders?", Fertig-Bildschirm ----
   p = await neueSeite(browser, 320, { skillet_active_section: 'recipes' });
   p.tagebuch = beispielTagebuch();
-  await p.goto('file://' + DIR + '/index.html'); await p.waitForTimeout(500);
+  await p.goto(BASIS + '/index.html'); await p.waitForTimeout(500);
   await p.click('.rezept-karte >> nth=0'); await p.waitForTimeout(300);
   check((await p.textContent('#recipe-detail-r1 .karte-zettel')).includes('Etwas zu flüssig'), 'Rezept-Karte: Zettel vom letzten Mal');
   check((await p.textContent('#recipe-detail-r1 .karte-meta')).includes('3× gekocht · zuletzt vor 5 Wochen'), 'Rezept-Karte: 3× gekocht · zuletzt vor 5 Wochen');
@@ -394,7 +417,7 @@ const ueberKartenrand = (page, sel) => page.evaluate(sel => {
   // ---- 10b. Start mit Vorschlägen und Kochbuch mit Filtern ----
   p = await neueSeite(browser, 320);
   p.tagebuch = beispielTagebuch();
-  await p.goto('file://' + DIR + '/index.html'); await p.waitForTimeout(700);
+  await p.goto(BASIS + '/index.html'); await p.waitForTimeout(700);
   const grund = await p.textContent('.vorschlag-grund');
   const titel = await p.textContent('.vorschlag-titel');
   check(['Gulasch nach Omas Art', 'Pfifferling-Sauce mit sehr langem Titel zum Testen der Umbrüche'].includes(titel), 'Vorschlag: 👍-Rezept oder nie gekochtes (' + titel + ')');
@@ -424,7 +447,7 @@ const ueberKartenrand = (page, sel) => page.evaluate(sel => {
 
   // ---- 10c. Leeres Tagebuch ----
   p = await neueSeite(browser, 320);
-  await p.goto('file://' + DIR + '/index.html'); await p.waitForTimeout(600);
+  await p.goto(BASIS + '/index.html'); await p.waitForTimeout(600);
   check(await p.locator('.zuletzt-zeile').count() === 0, 'Ohne Tagebuch: kein "Zuletzt gekocht"');
   check(await p.locator('.vorschlag-titel').count() === 1, 'Ohne Tagebuch: trotzdem ein Vorschlag (nie gekochte Rezepte)');
   check(p.fehler.length === 0, 'Leeres Tagebuch: keine JavaScript-Fehler (' + p.fehler.join(' | ') + ')');
@@ -438,7 +461,7 @@ const ueberKartenrand = (page, sel) => page.evaluate(sel => {
     window.__kopiert = null;
     Object.defineProperty(navigator, 'clipboard', { value: { writeText: async t => { window.__kopiert = t; } } });
   });
-  await p.goto('file://' + DIR + '/index.html'); await p.waitForTimeout(500);
+  await p.goto(BASIS + '/index.html'); await p.waitForTimeout(500);
   await p.click('.rezept-karte >> nth=0'); await p.waitForTimeout(300);
   await p.click('#zutaten-liste-r1 .menge-knopf >> nth=0'); await p.fill('#zutaten-liste-r1 .me-menge', '400'); await p.press('#zutaten-liste-r1 .me-menge', 'Enter'); await p.waitForTimeout(150);
   await p.click('#recipe-detail-r1 .ikon-knopf[data-panel="einkauf"]'); await p.waitForTimeout(200);
@@ -475,7 +498,7 @@ const ueberKartenrand = (page, sel) => page.evaluate(sel => {
 
   // ---- 13. Nährwerte ----
   p = await neueSeite(browser, 320, { skillet_active_section: 'recipes' });
-  await p.goto('file://' + DIR + '/index.html'); await p.waitForTimeout(500);
+  await p.goto(BASIS + '/index.html'); await p.waitForTimeout(500);
   check(!(await p.textContent('.rezept-karte >> nth=0')).includes('kcal'), 'Liste: ohne Nährwerte keine kcal');
   await p.click('.rezept-karte >> nth=0'); await p.waitForTimeout(300);
   check(await p.locator('#recipe-detail-r1 .reiter button').count() === 3, 'Drei Reiter');
@@ -499,7 +522,7 @@ const ueberKartenrand = (page, sel) => page.evaluate(sel => {
   await p.click('#nw-gramm-r1-1 .menge-knopf'); await p.waitForTimeout(100);
   await p.fill('#nw-gramm-r1-1 input', '450'); await p.press('#nw-gramm-r1-1 input', 'Enter'); await p.waitForTimeout(300);
   check((await p.textContent('#naehrwerte-r1 .nw-mitte')).includes('226'), 'Zwiebeln auf 450 g: (1200+153)/6 = 226 kcal');
-  check(p.calls.some(c => c.startsWith('PATCH /rest/v1/recipes?id=eq.r1')), 'Korrektur wird am Rezept gespeichert');
+  check(p.calls.some(c => c.startsWith('PATCH /rest/v1/sk_recipes?id=eq.r1')), 'Korrektur wird am Rezept gespeichert');
   const gelernt = (p.wissen || [])[0] || {};
   check(gelernt.name_norm === 'zwiebeln' && gelernt.einheit_norm === '' && gelernt.gramm_pro_einheit === 150 && gelernt.quelle === 'hand', 'Skillet merkt sich: 1 Zwiebel = 150 g (von Hand) ' + JSON.stringify(gelernt));
   check((await p.textContent('#naehrwerte-r1')).includes('von dir korrigiert'), 'Zeile zeigt "von dir korrigiert"');
@@ -529,19 +552,18 @@ const ueberKartenrand = (page, sel) => page.evaluate(sel => {
   check(p.fehler.length === 0, 'Nährwerte: keine JavaScript-Fehler (' + p.fehler.join(' | ') + ')');
   await p.close();
 
-  // ---- 14. Datenbank ohne Spalte "naehrwerte": Liste lädt trotzdem ----
-  p = await neueSeite(browser, 320, { skillet_active_section: 'recipes' });
-  await p.route(/rest\/v1\/recipes\?select=.*naehrwerte/, route => route.fulfill({ status: 400, contentType: 'application/json', body: JSON.stringify({ code: '42703', message: 'column recipes.naehrwerte does not exist' }) }));
-  await p.goto('file://' + DIR + '/index.html'); await p.waitForTimeout(500);
-  check(await p.locator('.rezept-karte').count() === 3, 'Ohne Spalte naehrwerte: Rezeptliste lädt trotzdem');
-  check(p.calls.some(c => c.startsWith('GET /rest/v1/recipes?select=') && !c.includes('naehrwerte')), 'Zweiter Versuch ohne die Spalte wurde wirklich gemacht');
-  check(p.fehler.length === 0, 'Ohne Spalte naehrwerte: keine JavaScript-Fehler (' + p.fehler.join(' | ') + ')');
+  // ---- 14. Rezepte laden scheitert: Meldung statt ewigem „Lade Rezepte...“ ----
+  p = await neueSeite(browser, 320);
+  await p.route(/rest\/v1\/sk_recipes\?select=/, route => route.fulfill({ status: 500, contentType: 'application/json', body: '{"message":"kaputt"}' }));
+  await p.goto(BASIS + '/index.html'); await p.waitForTimeout(500);
+  check((await p.evaluate(() => document.getElementById('recipe-list').textContent)).includes('Laden ging nicht'), 'Laden scheitert: Meldung in der Rezeptliste');
+  check(await sichtbar(p, '#start-view'), 'Laden scheitert: Startbildschirm bleibt benutzbar');
   await p.close();
 
   // ---- 15. Nährwerte v3: ähnlich, KI-Schätzung, alte Ergebnisse neu rechnen ----
   p = await neueSeite(browser, 320, { skillet_active_section: 'recipes' });
   p.nwMitKi = true;
-  await p.goto('file://' + DIR + '/index.html'); await p.waitForTimeout(500);
+  await p.goto(BASIS + '/index.html'); await p.waitForTimeout(500);
   await p.evaluate(() => { const r = allRecipesCache.find(x => x.id === 'r1'); r.naehrwerte = { version: 1, stand: naehrwertStand(r), summe: { kcal: 999, eiweiss: 1, kh: 1, fett: 1 }, zutaten: [] }; });
   check(await p.evaluate(() => !naehrwerteAktuell(allRecipesCache.find(x => x.id === 'r1'))), 'Altes Ergebnis (Version 1) gilt als veraltet');
   await p.click('.rezept-karte >> nth=0'); await p.waitForTimeout(300);
@@ -562,7 +584,7 @@ const ueberKartenrand = (page, sel) => page.evaluate(sel => {
 
   // ---- 16. Einheit in der Rezeptansicht ändern (1 Stück Parmesan → 30 g) ----
   p = await neueSeite(browser, 320, { skillet_active_section: 'recipes' });
-  await p.goto('file://' + DIR + '/index.html'); await p.waitForTimeout(500);
+  await p.goto(BASIS + '/index.html'); await p.waitForTimeout(500);
   await p.click('.rezept-karte >> nth=0'); await p.waitForTimeout(300);
   await p.click('#zutaten-liste-r1 .menge-knopf >> nth=1'); await p.waitForTimeout(100);
   check(await p.inputValue('#zutaten-liste-r1 .me-einheit') === '', 'Zwiebeln: Einheitsfeld leer (Stück)');
@@ -570,7 +592,7 @@ const ueberKartenrand = (page, sel) => page.evaluate(sel => {
   check(await p.inputValue('#zutaten-liste-r1 .me-einheit') === 'g' && await p.evaluate(() => document.activeElement.matches('#zutaten-liste-r1 .me-menge')), 'Einheit antippen: steht im Feld, Fokus zurück auf der Menge');
   check((await p.textContent('#zutat-hinweis-r1')).includes('wird im Rezept gespeichert'), 'Hinweis: neue Einheit wird gespeichert');
   await p.fill('#zutaten-liste-r1 .me-menge', '300'); await p.press('#zutaten-liste-r1 .me-menge', 'Enter'); await p.waitForTimeout(400);
-  const einheitPatch = p.calls.filter(c => c.startsWith('PATCH /rest/v1/recipes?id=eq.r1'));
+  const einheitPatch = p.calls.filter(c => c.startsWith('PATCH /rest/v1/sk_recipes?id=eq.r1'));
   check(einheitPatch.length === 1, 'Neue Einheit: PATCH ans Rezept');
   const r1neu = await p.evaluate(() => allRecipesCache.find(x => x.id === 'r1'));
   check(JSON.stringify(r1neu.zutaten_strukturiert[1]) === JSON.stringify({ menge: 300, einheit: 'g', name: 'Zwiebeln' }) && r1neu.zutaten.includes('300 g Zwiebeln'), 'Gespeichert: 300 g Zwiebeln ' + JSON.stringify(r1neu.zutaten_strukturiert[1]));
@@ -596,7 +618,7 @@ const ueberKartenrand = (page, sel) => page.evaluate(sel => {
   // ---- 17. Kochverlauf bearbeiten und löschen ----
   p = await neueSeite(browser, 320, { skillet_active_section: 'recipes' });
   p.tagebuch = beispielTagebuch();
-  await p.goto('file://' + DIR + '/index.html'); await p.waitForTimeout(500);
+  await p.goto(BASIS + '/index.html'); await p.waitForTimeout(500);
   await p.click('.rezept-karte >> nth=0'); await p.waitForTimeout(300);
   await p.click('#recipe-detail-r1 .meta-knopf'); await p.waitForTimeout(200);
   check(await sichtbar(p, '#verlauf-r1') && await p.locator('#verlauf-r1 .verlauf-eintrag').count() === 3, '"3× gekocht" antippen: Verlauf mit drei Einträgen');
@@ -632,7 +654,7 @@ const ueberKartenrand = (page, sel) => page.evaluate(sel => {
   // ---- 18. Am selben Tag zweimal fertig: zusammenlegen statt doppelt ----
   p = await neueSeite(browser, 320, { skillet_active_section: 'recipes' });
   p.tagebuch = [{ id: 'h1', recipe_id: 'r1', titel: 'Gulasch nach Omas Art', frei: false, gekocht_am: new Date().toISOString(), bewertung: null, notiz: 'Zu viel Karotten' }];
-  await p.goto('file://' + DIR + '/index.html'); await p.waitForTimeout(500);
+  await p.goto(BASIS + '/index.html'); await p.waitForTimeout(500);
   await p.click('.rezept-karte >> nth=0'); await p.waitForTimeout(300);
   await p.click('#recipe-detail-r1 >> text=Kochen'); await p.waitForTimeout(400);
   await p.click('.koch-anders-box summary'); await p.fill('#koch-anders', 'Weniger Salz');
@@ -648,7 +670,7 @@ const ueberKartenrand = (page, sel) => page.evaluate(sel => {
 
   // ---- 11. Desktop: Kochen verborgen, Rezepte breit ----
   p = await neueSeite(browser, 1000);
-  await p.goto('file://' + DIR + '/index.html'); await p.waitForTimeout(500);
+  await p.goto(BASIS + '/index.html'); await p.waitForTimeout(500);
   check(!(await sichtbar(p, '#kachel-kochen')), 'Desktop: Kochen-Kachel verborgen (Kochen ist fürs Handy)');
   const rb = await p.locator('#kachel-recipes').boundingBox(), sb = await p.locator('.kachel-raster').boundingBox();
   check(Math.abs(rb.width - sb.width) < 2, 'Desktop: Rezepte-Kachel nutzt die volle Breite');
@@ -661,7 +683,45 @@ const ueberKartenrand = (page, sel) => page.evaluate(sel => {
   await p.screenshot({ path: OUT + '/n7_desktop.png' });
   await p.close();
 
+  // ---- 19. Anmeldung mit dem Nest-Konto ----
+  p = await neueSeite(browser, 320);
+  p.on('dialog', d => d.accept());
+  await p.addInitScript(() => { window.__angemeldet = false; });
+  const teilen = '/index.html?shared_url=' + encodeURIComponent('https://www.chefkoch.de/rezepte/1/x.html');
+  await p.goto(BASIS + teilen); await p.waitForTimeout(500);
+  check(await sichtbar(p, '#login-view') && !(await sichtbar(p, '#app-view')), 'Abgemeldet: Anmeldung statt App');
+  check(p.calls.length === 0, 'Abgemeldet: keine einzige Abfrage an die Datenbank');
+  check(await kein_seitlich(p, 320), 'Anmeldung: kein seitliches Scrollen auf 320 px');
+  await p.screenshot({ path: OUT + '/anmeldung.png' });
+  await p.fill('#login-email', 'jan@example.org'); await p.fill('#login-passwort', 'falsch'); await p.click('#login-knopf'); await p.waitForTimeout(150);
+  check((await p.textContent('#login-status')) === 'E-Mail oder Passwort stimmt nicht.' && await sichtbar(p, '#login-view'), 'Falsches Passwort: klare Meldung');
+  await p.fill('#login-passwort', 'richtig'); await p.click('#login-knopf'); await p.waitForTimeout(900);
+  check(await sichtbar(p, '#app-view') && !(await sichtbar(p, '#login-view')), 'Richtig: App geht auf');
+  check((await p.inputValue('#recipe-titel-input')) === 'Importiertes Rezept', 'Geteilter Rezeptlink übersteht die Anmeldung und wird importiert');
+  check(p.kopf.every(k => k.authorization === 'Bearer token-jan' && /^sb_publishable_/.test(k.apikey)), 'Jede Abfrage trägt die eigene Anmeldung');
+  check(p.calls.every(c => /\/rest\/v1\/sk_|\/functions\/v1\/rezept-/.test(c)), 'Nur Skillets eigene Tabellen und Funktionen');
+  check(p.fehler.length === 0, 'Anmeldung: keine JavaScript-Fehler (' + p.fehler.join(' | ') + ')');
+  await p.close();
+
+  p = await neueSeite(browser, 320);
+  p.on('dialog', d => d.accept());
+  await p.goto(BASIS + '/index.html'); await p.waitForTimeout(500);
+  await p.screenshot({ path: OUT + '/start_angemeldet.png', fullPage: true });
+  await p.click('.abmelden'); await p.waitForTimeout(200);
+  check(await sichtbar(p, '#login-view') && !(await sichtbar(p, '#app-view')), 'Abmelden führt zur Anmeldung');
+  check(await p.evaluate(() => allRecipesCache.length === 0 && tagebuchCache === null), 'Nach dem Abmelden bleiben keine Rezepte im Speicher');
+  await p.fill('#login-email', 'jan@example.org'); await p.fill('#login-passwort', 'richtig'); await p.click('#login-knopf'); await p.waitForTimeout(500);
+  check((await p.textContent('#kachel-info-recipes')) === '3 gespeichert' && await p.locator('#zutaten-rows .zutat-row').count() === 1, 'Wieder angemeldet: Rezepte da, nichts doppelt gestartet');
+  await p.close();
+
+  p = await neueSeite(browser, 320);
+  await p.addInitScript(() => { window.__offline = true; });
+  await p.goto(BASIS + '/index.html'); await p.waitForTimeout(500);
+  check(await sichtbar(p, '#start-view') && !(await sichtbar(p, '#login-view')), 'Ohne Netz: App öffnet trotzdem, keine falsche Anmeldung');
+  await p.close();
+
   await browser.close();
+  server.close();
   console.log(`\n${ok} bestanden, ${fail} fehlgeschlagen`);
   console.log(fail === 0 ? 'ALLE TESTS BESTANDEN' : 'ES GIBT FEHLER');
 })();

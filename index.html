@@ -79,6 +79,13 @@
   .start-frage { margin: 0; font-size: 1.45rem; color: var(--accent-dark); line-height: 1.2; }
   .diktat-feld { min-height: 6.5rem; resize: vertical; }
 
+  /* ---- Anmeldung ---- */
+  .anmeldung { margin-top: 12vh; padding: 1.2rem 1.1rem; }
+  .anmeldung-titel { margin: 0; font-size: 1.45rem; color: var(--accent-dark); }
+  .anmeldung .muted { margin: 0.4rem 0 0.8rem; line-height: 1.4; }
+  .anmeldung a { color: var(--accent); }
+  .abmelden { display: block; margin: 1.6rem auto 0; padding: 0.4rem 0.8rem; border: none; background: none; color: var(--muted); font-size: 0.82rem; cursor: pointer; }
+
   /* ---- Bereiche ---- */
   .tab-panel {
     background: var(--panel); border-radius: 14px; padding: 1rem 0.8rem 1.2rem;
@@ -101,7 +108,7 @@
   .abschnitt:first-child { margin-top: 0; }
 
   /* ---- Formularelemente ---- */
-  input[type="text"], input[type="number"], input[type="search"], select, textarea {
+  input[type="text"], input[type="email"], input[type="password"], input[type="number"], input[type="search"], select, textarea {
     width: 100%; padding: 0.6rem 0.7rem; border-radius: 8px; border: 1px solid var(--border);
     font-size: 1rem; font-family: inherit; background: var(--card); color: var(--ink);
   }
@@ -454,6 +461,20 @@
 <body>
 <div class="wrap">
 
+  <!-- ANMELDUNG mit dem Nest-Konto (anmeldung.js) -->
+  <form id="login-view" class="card anmeldung" style="display:none;" onsubmit="anmelden(event)">
+    <h1 class="anmeldung-titel">🍳 Skillet</h1>
+    <p class="muted">Melde dich mit deinem Nest-Konto an.</p>
+    <label for="login-email">E-Mail</label>
+    <input type="email" id="login-email" autocomplete="username" required>
+    <label for="login-passwort">Passwort</label>
+    <input type="password" id="login-passwort" autocomplete="current-password" required>
+    <button type="submit" class="primary" id="login-knopf">Anmelden</button>
+    <div class="status-line" id="login-status" role="status"></div>
+    <p class="muted">Noch kein Konto oder Passwort vergessen? <a href="https://schrontz.github.io/nest/">Das geht in Nest.</a></p>
+  </form>
+
+  <div id="app-view" style="display:none;">
   <!-- STARTBILDSCHIRM: Texte füllt start.js -->
   <div id="start-view" style="display:none;">
     <div class="kopf start-kopf">
@@ -476,6 +497,7 @@
     </div>
 
     <div id="start-zuletzt"></div>
+    <button type="button" class="abmelden" onclick="abmelden()">Abmelden</button>
   </div>
 
   <!-- KOPFZEILE IN JEDEM BEREICH -->
@@ -490,6 +512,7 @@
     <div id="detect-card"></div>
     <div id="rezept-filter" class="filter-reihe"></div>
     <div id="recipe-list"><div class="muted">Lade Rezepte...</div></div>
+  </div>
   </div>
 
 </div>
@@ -557,7 +580,9 @@
 <!-- KOCHMODUS VOLLBILD-OVERLAY -->
 <div id="kochmodus-overlay" style="display:none; position:fixed; inset:0; background:#1a1512; color:#f0ebe3; z-index:1000; flex-direction:column;"></div>
 
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
 <script src="shared.js"></script>
+<script src="anmeldung.js"></script>
 <script src="recipes.js"></script>
 <script src="einkauf.js"></script>
 <script src="naehrwerte.js"></script>

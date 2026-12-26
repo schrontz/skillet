@@ -136,6 +136,8 @@ function naehrwertFehlerText(meldung) {
   const m = String(meldung || '');
   if (/overloaded|UNAVAILABLE|\b503\b|high demand/i.test(m)) return 'Gemini ist gerade überlastet. Versuch es in ein paar Minuten nochmal.';
   if (/RESOURCE_EXHAUSTED|\b429\b|quota/i.test(m)) return 'Das Tageskontingent für Gemini ist gerade aufgebraucht. Versuch es später nochmal.';
+  if (/Schlüssel fehlt/i.test(m)) return 'Der Gemini-Schlüssel fehlt noch in Supabase.';
+  if (/neu anmelden/i.test(m)) return 'Bitte neu anmelden.';
   if (/PGRST205|schema cache|does not exist/i.test(m)) return 'Die Nährwert-Datenbank ist noch nicht eingerichtet.';
   if (/Failed to fetch|NetworkError|Load failed/i.test(m)) return 'Keine Verbindung. Bist du online?';
   return 'Die Berechnung hat nicht geklappt.';
@@ -148,9 +150,9 @@ function naehrwerteAnfragen(r) {
   const laufend = laufendeNaehrwerte[r.id];
   if (laufend && laufend.stand === stand) return laufend.promise;
   const promise = (async () => {
-    const res = await fetch(`${SUPABASE_URL}/functions/v1/naehrwerte`, {
+    const res = await skFetch(`/functions/v1/rezept-naehrwerte`, {
       method: 'POST',
-      headers: { Authorization: `Bearer ${ANON_KEY}`, 'Content-Type': 'application/json' },
+      headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ recipe_id: r.id, zutaten: naehrwertZutaten(r), stand })
     });
     const data = await res.json();
@@ -299,15 +301,15 @@ async function speichereGramm(r, index, gramm) {
   renderRezeptListe();
   aktualisiereKartenMeta(r.id);
 
-  const kopf = { apikey: ANON_KEY, Authorization: `Bearer ${ANON_KEY}`, 'Content-Type': 'application/json' };
+  const kopf = { 'Content-Type': 'application/json' };
   try {
-    await fetch(`${SUPABASE_URL}/rest/v1/recipes?id=eq.${r.id}`, {
+    await skFetch(`/rest/v1/sk_recipes?id=eq.${r.id}`, {
       method: 'PATCH', headers: { ...kopf, Prefer: 'return=minimal' }, body: JSON.stringify({ naehrwerte: nw })
     });
     // Bei g/kg/ml/l ist die Umrechnung fest - da gibt es nichts zu lernen
     const einheit = nwEinheitNorm(z.einheit);
     if (!['g', 'kg', 'ml', 'cl', 'dl', 'l'].includes(einheit)) {
-      await fetch(`${SUPABASE_URL}/rest/v1/zutat_wissen?on_conflict=name_norm,einheit_norm`, {
+      await skFetch(`/rest/v1/sk_zutat_wissen?on_conflict=user_id,name_norm,einheit_norm`, {
         method: 'POST',
         headers: { ...kopf, Prefer: 'resolution=merge-duplicates,return=minimal' },
         body: JSON.stringify({
