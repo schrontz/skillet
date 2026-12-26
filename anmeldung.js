@@ -8,14 +8,20 @@ const sb = supabase.createClient(SUPABASE_URL, SUPABASE_KEY);
 let appGestartet = false;
 
 // Wie fetch, aber mit Anmeldung. pfad beginnt mit /rest/v1/ oder /functions/v1/
+// Direkt nach dem Auffrischen der Anmeldung kommt manchmal kurz ein 401 zurück: dann
+// warten und nochmal fragen. Unbedenklich, eine abgewiesene Anfrage wurde nie ausgeführt.
 async function skFetch(pfad, init = {}) {
-  const { data, error } = await sb.auth.getSession();
-  if (error) throw new Error('Keine Verbindung');
-  if (!data.session) { zeigeAnmeldung(); throw new Error('Bitte neu anmelden'); }
-  return fetch(SUPABASE_URL + pfad, {
-    ...init,
-    headers: { ...(init.headers || {}), apikey: SUPABASE_KEY, Authorization: `Bearer ${data.session.access_token}` }
-  });
+  for (const pause of [400, 1200, 0]) {
+    const { data, error } = await sb.auth.getSession();
+    if (error) throw new Error('Keine Verbindung');
+    if (!data.session) { zeigeAnmeldung(); throw new Error('Bitte neu anmelden'); }
+    const antwort = await fetch(SUPABASE_URL + pfad, {
+      ...init,
+      headers: { ...(init.headers || {}), apikey: SUPABASE_KEY, Authorization: `Bearer ${data.session.access_token}` }
+    });
+    if (antwort.status !== 401 || !pause) return antwort;
+    await new Promise(weiter => setTimeout(weiter, pause));
+  }
 }
 
 function zeigeAnmeldung() {

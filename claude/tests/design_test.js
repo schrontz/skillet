@@ -720,6 +720,17 @@ const ueberKartenrand = (page, sel) => page.evaluate(sel => {
   check(await sichtbar(p, '#start-view') && !(await sichtbar(p, '#login-view')), 'Ohne Netz: App öffnet trotzdem, keine falsche Anmeldung');
   await p.close();
 
+  // ---- 20. Kurzes 401 nach dem Auffrischen der Anmeldung ----
+  p = await neueSeite(browser, 320);
+  let abgewiesen = 0;
+  await p.route(/rest\/v1\/sk_/, route => abgewiesen++ < 2 ? route.fulfill({ status: 401, contentType: 'application/json', body: '{}' }) : route.fallback());
+  await p.goto(BASIS + '/index.html'); await p.waitForTimeout(1500);
+  check((await p.textContent('#kachel-info-recipes')) === '3 gespeichert' && await p.evaluate(() => Array.isArray(tagebuchCache)), 'Kurzes 401: Rezepte und Tagebuch kommen im zweiten Anlauf');
+  check(p.fehler.length === 0, 'Kurzes 401: keine JavaScript-Fehler (' + p.fehler.join(' | ') + ')');
+  const dauer = await p.evaluate(async () => { const echt = window.fetch; let n = 0; window.fetch = async () => { n++; return new Response('', { status: 401 }); }; const r = await skFetch('/rest/v1/sk_recipes'); window.fetch = echt; return [r.status, n]; });
+  check(dauer.join() === '401,3', 'Dauerhaftes 401: nach drei Versuchen Schluss');
+  await p.close();
+
   await browser.close();
   server.close();
   console.log(`\n${ok} bestanden, ${fail} fehlgeschlagen`);
