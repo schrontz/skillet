@@ -731,6 +731,39 @@ const ueberKartenrand = (page, sel) => page.evaluate(sel => {
   check(dauer.join() === '401,3', 'Dauerhaftes 401: nach drei Versuchen Schluss');
   await p.close();
 
+  // ---- 21. Aus Nests Essensplan direkt in den Kochmodus (?kochen=<ID>) ----
+  const kochtitel = async p => (await sichtbar(p, '#kochmodus-overlay')) ? (await p.textContent('.koch-kopf div')).trim() : null;
+  p = await neueSeite(browser, 320);
+  await p.goto(BASIS + '/index.html?kochen=r1'); await p.waitForTimeout(700);
+  check((await kochtitel(p)) === 'Gulasch nach Omas Art' && (await p.textContent('.koch-schritt-nr')) === 'Schritt 1 von 3', 'Aus Nest: Rezept öffnet direkt im Kochmodus');
+  check(!p.url().includes('kochen'), 'Aus Nest: Adresse ist danach sauber');
+  await p.click('.koch-pfeile button:last-child');
+  await p.reload(); await p.waitForTimeout(700);
+  check((await p.textContent('.koch-schritt-nr')) === 'Schritt 2 von 3', 'Aus Nest: Neuladen bleibt beim Schritt');
+  await p.goto(BASIS + '/index.html?kochen=r1'); await p.waitForTimeout(700);
+  check((await p.textContent('.koch-schritt-nr')) === 'Schritt 2 von 3', 'Aus Nest: dasselbe Rezept nochmal geöffnet geht weiter, statt neu zu starten');
+  let antwort = false; const fragen = [];
+  p.on('dialog', d => { fragen.push(d.message()); antwort ? d.accept() : d.dismiss(); });
+  await p.goto(BASIS + '/index.html?kochen=r2'); await p.waitForTimeout(700);
+  check(fragen.length === 1 && (await kochtitel(p)) === 'Gulasch nach Omas Art', 'Aus Nest: läuft etwas anderes, wird gefragt - Nein kocht weiter');
+  antwort = true;
+  await p.goto(BASIS + '/index.html?kochen=r2'); await p.waitForTimeout(700);
+  check((await kochtitel(p)) === 'Jans Gulasch', 'Aus Nest: Ja startet das neue Rezept');
+  await p.click('.koch-kopf button'); await p.waitForTimeout(200);
+  fragen.length = 0;
+  await p.goto(BASIS + '/index.html?kochen=gibtsnicht'); await p.waitForTimeout(700);
+  check(fragen.length === 1 && /nicht \(mehr\)/.test(fragen[0]) && (await kochtitel(p)) === null, 'Aus Nest: unbekanntes Rezept sagt Bescheid und startet nichts');
+  await p.goto(BASIS + '/index.html?kochen=' + encodeURIComponent('x&select=*')); await p.waitForTimeout(500);
+  check((await kochtitel(p)) === null && !p.calls.some(c => /id=eq\.x/.test(c)), 'Aus Nest: krumme IDs landen nicht in der Abfrage');
+  check(p.fehler.length === 0, 'Aus Nest: keine JavaScript-Fehler (' + p.fehler.join(' | ') + ')');
+  await p.close();
+  p = await neueSeite(browser, 320);
+  await p.addInitScript(() => { window.__angemeldet = false; });
+  await p.goto(BASIS + '/index.html?kochen=r1'); await p.waitForTimeout(400);
+  await p.fill('#login-email', 'jan@example.org'); await p.fill('#login-passwort', 'richtig'); await p.click('#login-knopf'); await p.waitForTimeout(700);
+  check((await kochtitel(p)) === 'Gulasch nach Omas Art', 'Aus Nest: übersteht die Anmeldung');
+  await p.close();
+
   await browser.close();
   server.close();
   console.log(`\n${ok} bestanden, ${fail} fehlgeschlagen`);

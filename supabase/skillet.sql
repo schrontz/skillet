@@ -110,3 +110,39 @@ as $$
 $$;
 revoke execute on function public.sk_bls_kandidaten(text, int) from public, anon;
 grant execute on function public.sk_bls_kandidaten(text, int) to authenticated, service_role;
+
+
+-- ============ Rezepte im Nest-Essensplan (seit 27.12.2026) ============
+-- Wer im selben Haushalt wohnt, darf Rezepte lesen, aber nur über diese beiden
+-- Funktionen und nur in Nest. Die Tabelle selbst bleibt privat: Skillet zeigt
+-- weiter nur die eigenen Rezepte. Kochtagebuch, Zutatenwissen und Nährwerte
+-- gehören bewusst nicht dazu.
+create or replace function public.sk_haushalt_rezepte()
+returns table (id uuid, user_id uuid, titel text)
+language sql stable security definer
+set search_path = public
+as $$
+  select r.id, r.user_id, r.titel
+  from sk_recipes r
+  where r.user_id = (select auth.uid())
+     or r.user_id in (
+       select andere.user_id
+       from household_members ich
+       join household_members andere on andere.household_id = ich.household_id
+       where ich.user_id = (select auth.uid()))
+  order by r.erstellt_am desc;
+$$;
+
+create or replace function public.sk_haushalt_rezept(rezept uuid)
+returns table (id uuid, user_id uuid, titel text, basis_portionen integer, zutaten text,
+               zutaten_strukturiert jsonb, anleitung text, anleitung_schritte jsonb)
+language sql stable security definer
+set search_path = public
+as $$
+  select r.id, r.user_id, r.titel, r.basis_portionen, r.zutaten,
+         r.zutaten_strukturiert, r.anleitung, r.anleitung_schritte
+  from sk_recipes r
+  where r.id = rezept and r.id in (select h.id from sk_haushalt_rezepte() h);
+$$;
+revoke execute on function public.sk_haushalt_rezepte(), public.sk_haushalt_rezept(uuid) from public, anon;
+grant execute on function public.sk_haushalt_rezepte(), public.sk_haushalt_rezept(uuid) to authenticated, service_role;

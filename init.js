@@ -18,8 +18,8 @@ function starteApp() {
     }
   })();
 
-  // ---- Laufende Kochmodus-Session wiederherstellen, falls vorhanden ----
-  restoreKochmodusSessionIfAny();
+  // ---- Kochmodus: aus Nests Essensplan (?kochen=…) oder eine laufende Session wiederherstellen ----
+  kochenAusNest().then(gestartet => { if (!gestartet) return restoreKochmodusSessionIfAny(); });
 
   // ---- Geteilte URL empfangen (Web Share Target API) ----
   (function handleSharedUrl() {

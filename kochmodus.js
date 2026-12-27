@@ -112,6 +112,29 @@ async function restoreKochmodusSessionIfAny() {
   if (feld && session.entwurf) feld.value = session.entwurf;
 }
 
+// ---- Aus Nests Essensplan: ?kochen=<Rezept-ID> öffnet das Rezept direkt im Kochmodus ----
+// Läuft genau dieses Rezept schon, geht es dort weiter. Läuft etwas anderes, wird erst gefragt.
+// Gibt zurück, ob der Kochmodus hier gestartet wurde.
+async function kochenAusNest() {
+  const id = new URLSearchParams(window.location.search).get('kochen');
+  if (!id) return false;
+  window.history.replaceState({}, '', window.location.pathname); // Neuladen startet nicht von vorn
+  if (!/^[\w-]{1,40}$/.test(id)) return false;
+
+  let laufend = null;
+  try { laufend = JSON.parse(localStorage.getItem('skillet_kochmodus_session')); } catch (e) {}
+  if (laufend && laufend.active) {
+    if (laufend.recipeId === id) return false;
+    if (!confirm('Du bist gerade schon am Kochen. Abbrechen und das Rezept aus Nest starten?')) return false;
+  }
+  let rezept = null;
+  try { rezept = await ladeKochRezept(id); }
+  catch (e) { alert('Das Rezept ließ sich nicht laden. Versuch es gleich nochmal.'); return false; }
+  if (!rezept) { alert('Dieses Rezept gibt es in deinem Skillet nicht (mehr).'); return false; }
+  await startKochmodus(id);
+  return true;
+}
+
 // ---- Einstieg: Karte "Kochen" - nach Rezept oder frei ----
 async function oeffneKochenKarte() {
   const box = document.getElementById('kochen-auswahl');
